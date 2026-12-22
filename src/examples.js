@@ -136,7 +136,7 @@ function exGrafcet() {
   o.w(CV, 's1b', PLCc, 'I2'); o.w(CV, 's2b', PLCc, 'I3'); o.w(mo, 'n', PLCc, 'Q0'); o.w(PLCc, 'Q1', H1, 'a'); o.w(H1, 'b', z, 'n');
   const c = o.comps.find(x => x.id === PLCc);
   c.props.prog = L({}, {}, 6);
-  c.props.prog.graf = { steps: [{ n: 0, init: true, act: '' }, { n: 1, act: 'Q0' }, { n: 2, act: 'Q1' }], trans: [{ from: '0', to: '1', cond: 'I0 . I1 . I2' }, { from: '1', to: '2', cond: 'I3' }, { from: '1', to: '0', cond: '/I1' }, { from: '2', to: '0', cond: '/I3' }] };
+  c.props.prog.graf = { steps: [{ n: 0, init: true, act: '' }, { n: 1, act: 'Q0' }, { n: 2, act: 'Q1' }], trans: [{ from: '0', to: '1', cond: 'I0 . I1 . I2' }, { from: '1', to: '2', cond: 'I3 . I1' }, { from: '1', to: '0', cond: '/I1' }, { from: '2', to: '0', cond: '/I3' }] };
   c.props.prog.sym = { I0: 'Marche', I1: 'Arrêt', I2: 'Début', I3: 'Fin', Q0: 'Convoy', Q1: 'Signal' };
   o.txt(560, 600, 'Simulation : cliquez sur la partie gauche du convoyeur pour poser une caisse,\nappuyez sur S1 : la caisse avance jusqu\'au détecteur de fin (étape 2, voyant H1).\nRetirez la caisse (clic sur la partie droite) pour revenir à l\'étape initiale.\nDouble-cliquez sur l\'automate → onglet GRAFCET pour voir les étapes actives.', 0, 13);
   return o;

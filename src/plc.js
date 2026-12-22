@@ -257,16 +257,44 @@ const PE = {
       ${G.trans.map((t, i) => { const e = PLC.cond(t.cond).err; return `<tr><td><input data-i="${i}" data-f="from" value="${esc(t.from)}"></td><td><input data-i="${i}" data-f="to" value="${esc(t.to)}"></td><td><input data-i="${i}" data-f="cond" value="${esc(t.cond)}" style="${e ? 'color:#dc2626' : ''}" title="${esc(e || '')}"></td><td><button class="btn dng" data-del="${i}">✕</button></td></tr>`; }).join('')}</table>
       <div class="btns"><button class="btn" id="gAddT">+ Transition</button></div>
       <p class="hint">Réceptivités : <b>I0 . I1</b> (ET), <b>I0 + I1</b> (OU), <b>/I2</b> ou <b>!I2</b> (NON), <b>↑I0</b> ou <b>^I0</b> (front montant), <b>3s/X2</b> (étape 2 active depuis 3 s), <b>=1</b> (toujours vraie). Plusieurs étapes séparées par des virgules forment une convergence ou divergence en ET. Les étapes Xn sont aussi utilisables comme contacts en Ladder.</p>
+      ${this.checkForm(G)}
       </div><div><div class="gsvg" id="gSvg"></div></div></div>`;
     const bind = (id, arr) => {
       const t = $(id);
-      t.onchange = e => { const i = e.target.dataset.i, f = e.target.dataset.f; if (i == null) return; arr[i][f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; App.changed(true); if (f === 'cond') e.target.style.color = PLC.cond(e.target.value).err ? '#dc2626' : ''; this.drawGraf(); };
+      t.onchange = e => { const i = e.target.dataset.i, f = e.target.dataset.f; if (i == null) return; arr[i][f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; App.changed(true); $('#gvR').innerHTML = ''; if (f === 'cond') e.target.style.color = PLC.cond(e.target.value).err ? '#dc2626' : ''; this.drawGraf(); };
       t.onclick = e => { const d = e.target.dataset.del; if (d != null) { arr.splice(+d, 1); App.changed(true); this.renderGraf(B); } };
     };
     bind('#gS', G.steps); bind('#gT', G.trans);
     $('#gAddS').onclick = () => { const n = G.steps.length ? Math.max(...G.steps.map(x => +x.n || 0)) + 1 : 0; G.steps.push({ n, init: !G.steps.length, act: '' }); App.changed(true); this.renderGraf(B); };
     $('#gAddT').onclick = () => { const L = G.steps; const a = L.length ? L[Math.min(G.trans.length, L.length - 1)].n : 0; const b = L.length ? L[(Math.min(G.trans.length, L.length - 1) + 1) % L.length].n : 0; G.trans.push({ from: String(a), to: String(b), cond: 'I0' }); App.changed(true); this.renderGraf(B); };
+    ['gvX', 'gvI'].forEach(id => { $('#' + id).onchange = e => { G[id === 'gvX' ? 'excl' : 'inexcl'] = e.target.value; $('#gvR').innerHTML = ''; App.changed(true); }; });
+    $('#gvGo').onclick = () => { $('#gvR').innerHTML = this.checkHtml(GrafCheck.run(this.prog(), { excl: $('#gvX').value, inexcl: $('#gvI').value }), GrafCheck.groups($('#gvX').value, 'XQM').groups.length); };
     this.drawGraf();
+  },
+  /* ---------- Vérification du GRAFCET (grafcheck.js) ---------- */
+  checkForm(G) {
+    return `<h4 style="margin:14px 0 4px">Vérification du GRAFCET</h4>
+      <div class="row"><label>Jamais actifs ensemble (étapes X, sorties Q, mémentos M)</label><input id="gvX" value="${esc(G.excl || '')}" placeholder="ex. X1, X2 ; Q0, Q1"></div>
+      <div class="row"><label>Entrées jamais vraies ensemble (facultatif, ex. fins de course opposés)</label><input id="gvI" value="${esc(G.inexcl || '')}" placeholder="ex. I2, I3"></div>
+      <div class="btns"><button class="btn pri" id="gvGo">Vérifier</button></div><div id="gvR"></div>`;
+  },
+  checkHtml(r, asked) {
+    const raw = s => `<b data-noi18n>${esc(s)}</b>`, line = (cls, tag, msg, more = '') => `<div style="margin:5px 0"><span class="badge ${cls}">${tag}</span> <span>${msg}</span> ${more}</div>`;
+    const sit = X => X.length ? X.map(n => 'X' + n).join(' ') : '∅';
+    const path = p => `<div class="hint" data-noi18n style="margin:2px 0 0 12px">${p.filter((s, i) => !i || s.via).map((s, i) => esc((i ? '→ ' : '') + sit(s.X) + (s.why ? '  (' + s.why + ')' : ''))).join('<br>')}</div>`;
+    if (r.errs.length) return line('err', 'Erreur', 'Vérification impossible : corrigez d\'abord les points suivants.') + r.errs.map(([m, x]) => line('err', 'Erreur', m, raw(x))).join('');
+    let h = r.conflicts.map(c => line(c.sure ? 'err' : 'warn', c.sure ? 'Erreur' : 'Avert.', c.sure ? 'Peuvent être actifs ensemble :' : 'Peut-être actifs ensemble (dépend de fronts, durées, mémentos, temporisations ou compteurs), à confirmer en simulation :', raw(c.pair) + path(c.path))).join('');
+    h += r.both.map(b => line('warn', 'Avert.', 'Divergence ambiguë, transitions franchissables en même temps :', raw(b.a + ' | ' + b.b + (b.why ? '  (' + b.why + ')' : '')))).join('');
+    h += r.blocked.map(b => line('warn', 'Avert.', 'Situation sans sortie possible :', raw(sit(b.path[b.path.length - 1].X)) + path(b.path))).join('');
+    if (r.unreachable.length) h += line('warn', 'Avert.', 'Étapes jamais atteintes :', raw(sit(r.unreachable)));
+    if (r.never.length) h += line('warn', 'Avert.', 'Transitions jamais franchies :', raw(r.never.join(' | ')));
+    if (!r.complete) h = line('warn', 'Avert.', 'Vérification incomplète : GRAFCET trop grand. Aucune garantie sur ce qui n\'est pas signalé.') + h;
+    else {
+      if (asked && !r.conflicts.length) h = line('ok', 'OK', 'Les éléments indiqués ne sont jamais actifs ensemble.') + h;
+      if (!asked) h = line('', 'Info', 'Aucun élément incompatible indiqué : seule la structure est vérifiée.') + h;
+      if (!h.includes('badge warn') && !h.includes('badge err')) h += line('ok', 'OK', 'Structure : aucune anomalie détectée.');
+    }
+    return h + `<p class="hint"><span>${r.situations} situations parcourues.</span> <span>Le forçage, les défauts de câblage et la machine réelle ne sont pas pris en compte.</span></p>`;
   },
   drawGraf() {
     const box = $('#gSvg'); if (!box) return; const G = this.prog().graf, X = (this.c.state && this.c.state.img && Sim.S) ? this.c.state.img.X : new Set();
