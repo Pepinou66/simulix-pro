@@ -52,6 +52,7 @@ Le logiciel prend également en charge les circuits en 24 V continu ainsi que le
 ### Automatisme et instrumentation
 - Programmation en Ladder.
 - Création et utilisation de GRAFCET.
+- Vérification des GRAFCET : étapes ou sorties incompatibles, divergences ambiguës, blocages, étapes jamais atteintes.
 - Instruments de mesure : manomètres, débitmètres et voltmètres.
 - Traceur de courbes pour suivre l'évolution des grandeurs.
 - Mode dépannage permettant de simuler différentes défaillances.

@@ -110,7 +110,7 @@ const Eng = {
       if (c.type === 'valve') ['L', 'R'].forEach(s => { const a = c.props['a' + s]; if (a === 'sol' && !sols.has(c.props['t' + s])) add('err', c, 'Le solénoïde ' + c.props['t' + s] + ' n\'existe pas dans le schéma électrique'); if (a === 'roller' && !acts.has(c.props['cyl' + s])) add('err', c, 'Galet : actionneur « ' + c.props['cyl' + s] + ' » introuvable'); });
       if (['ls_no', 'ls_nc', 'prox'].includes(c.type) && !acts.has(c.props.cyl)) add('err', c, 'Actionneur associé « ' + c.props.cyl + ' » introuvable');
       if (c.type === 'plc') { const G = c.props.prog.graf; if (G.steps.length && !G.steps.some(x => x.init)) add('err', c, 'GRAFCET sans étape initiale'); G.trans.forEach(t => { const e = PLC.cond(t.cond).err; if (e) add('err', c, 'Réceptivité invalide (' + t.from + '→' + t.to + ') : ' + e); }); }
-      if (c.type === 'cyl' && c.props.medium === 'hyd') { const g = cylGeom(c); if (+c.props.rod >= +c.props.bore) add('err', c, 'Diamètre de tige supérieur ou égal à l\'alésage'); }
+      if (c.type === 'cyl') { if (+c.props.rod >= +c.props.bore) add('err', c, 'Diamètre de tige supérieur ou égal à l\'alésage'); }
     });
     const seen = {}; App.comps.forEach(c => { if (!UNIQUE.includes(c.type) || !c.props.tag) return; const k = (DEFS[c.type].isActuator ? 'act' : c.type) + ':' + c.props.tag; if (seen[k]) add('err', c, 'Repère « ' + c.props.tag + ' » utilisé plusieurs fois'); seen[k] = 1; });
     const has = t => App.comps.some(c => t.includes(c.type));
@@ -123,9 +123,9 @@ const Eng = {
     const calc = App.comps.filter(c => c.type === 'cyl').map(c => {
       const g = cylGeom(c), hyd = c.props.medium === 'hyd'; const src = App.comps.find(x => hyd ? x.type === 'pump' || x.type === 'hpump' : x.type === 'compressor');
       const p = src ? (hyd ? +(src.type === 'hpump' ? (App.comps.find(o => o.type === 'relief')?.props.set || src.props.pc || src.props.padm) : src.props.pmax) : +src.props.p) : 0, q = hyd && src ? +src.props.q : 0;
-      const Fp = p * g.Ab / 10, Ft = p * g.Aa / 10, ve = hyd && q ? q * 1e6 / 60 / g.Ab : null, vr = hyd && q ? q * 1e6 / 60 / g.Aa : null;
+      const Fp = p * g.Ab / 10, Ft = p * g.Aa / 10, ve = hyd && q ? q * 1e6 / 60 / g.Ab : null, vr = hyd && q && g.Aa > 0 ? q * 1e6 / 60 / g.Aa : null;
       if (+c.props.load > Fp) add('err', c, 'Charge ' + c.props.load + ' N > effort disponible ' + fmt(Fp, 0) + ' N à ' + p + ' bar');
-      return [esc(c.props.tag), hyd ? 'Hyd.' : 'Pneu.', 'Ø' + c.props.bore + '/' + c.props.rod + ' × ' + c.props.stroke, fmt(g.Ab / 100, 2), fmt(g.Aa / 100, 2), fmt(Fp, 0), fmt(Ft, 0), c.props.load || 0, ve ? fmt(ve, 0) + ' / ' + fmt(vr, 0) : '—', ve ? fmt(g.L / ve, 2) + ' / ' + fmt(g.L / vr, 2) : '—'];
+      return [esc(c.props.tag), hyd ? 'Hyd.' : 'Pneu.', 'Ø' + c.props.bore + '/' + c.props.rod + ' × ' + c.props.stroke, fmt(g.Ab / 100, 2), fmt(g.Aa / 100, 2), fmt(Fp, 0), fmt(Ft, 0), c.props.load || 0, ve ? fmt(ve, 0) + ' / ' + fmt(vr, 0) : '—', ve ? fmt(g.L / ve, 2) + ' / ' + fmt(vr && g.L / vr, 2) : '—'];
     });
     // règles issues des cours d'hydraulique
     const pumps = App.comps.filter(c => c.type === 'pump' || c.type === 'hpump');
@@ -134,7 +134,7 @@ const Eng = {
       add('info', pu, 'Puissance hydraulique maxi Q×p/600 = ' + fmt(q * pm / 600, 2) + ' kW (débit ' + fmt(q, 1) + ' L/min, tarage ' + pm + ' bar)');
       App.comps.filter(c => c.type === 'cyl' && c.props.medium === 'hyd').forEach(cy => {
         const g = cylGeom(cy), qr = q * g.Ab / g.Aa;
-        if (qr > 80) add('warn', cy, 'Débit de retour à la rentrée = ' + fmt(qr, 0) + ' L/min (rapport de section ' + fmt(g.Ab / g.Aa, 2) + ') : au-delà de 80 L/min, prévoir un distributeur à action pilotée');
+        if (g.Aa > 0 && qr > 80) add('warn', cy, 'Débit de retour à la rentrée = ' + fmt(qr, 0) + ' L/min (rapport de section ' + fmt(g.Ab / g.Aa, 2) + ') : au-delà de 80 L/min, prévoir un distributeur à action pilotée');
         if (+cy.props.ps && pm > +cy.props.ps) add('err', cy, 'Tarage du limiteur (' + pm + ' bar) supérieur à la pression de service du vérin (' + cy.props.ps + ' bar)');
       });
       if (q > 80) add('warn', pu, 'Débit > 80 L/min : distributeurs et limiteur à action pilotée recommandés');
@@ -180,15 +180,13 @@ const Eng = {
       <div><h4>Conduite : vitesse, Reynolds, pertes de charge</h4><div style="display:flex;gap:8px;flex-wrap:wrap">${F('tq', 'Débit', 40, 'L/min')}${F('td', 'Ø intérieur', 12, 'mm')}${F('tl', 'Longueur', 5, 'm')}${F('tv', 'Viscosité', 46, 'cSt')}</div><div class="kv" id="rT"></div></div>
       <div><h4>Compressibilité, dilatation, colonne d'huile</h4><div style="display:flex;gap:8px;flex-wrap:wrap">${F('kv', 'Volume', 200, 'L')}${F('kp', 'Δ pression', 300, 'bar')}${F('kt', 'Δ température', 40, '°C')}${F('kh', 'Hauteur d\'huile', 10, 'm')}</div><div class="kv" id="rK"></div></div>
       </div>`;
-    const g = id => +$('#' + id).value || 0, kv = o => Object.entries(o).map(([k, v]) => `<span>${k}</span><b>${v}</b>`).join('');
+    const g = id => Hydro.num($('#' + id).value), kv = o => Object.entries(o).map(([k, v]) => `<span>${k}</span><b>${v}</b>`).join('');
+    const show = (id, x, f) => { $(id).innerHTML = x.errs ? x.errs.map(m => `<span class="badge err">Saisie</span><b>${esc(m)}</b>`).join('') : kv(f(x.r)); };
     const upd = () => {
-      const D_ = g('cD'), d = g('cd'), p = g('cp'), q = g('cq'), Ab = Math.PI * D_ * D_ / 400, Aa = Math.PI * (D_ * D_ - d * d) / 400;
-      $('#rC').innerHTML = kv({ 'Surface fond / annulaire': fmt(Ab, 2) + ' / ' + fmt(Aa, 2) + ' cm²', 'Rapport de section': fmt(Ab / Aa, 2), 'Effort poussée F = p×S': fmt(p * Ab, 0) + ' daN', 'Effort traction': fmt(p * Aa, 0) + ' daN', 'Vitesse sortie v = Q/S': fmt(q * 1000 / 60 / Ab * 10, 0) + ' mm/s', 'Vitesse rentrée': fmt(q * 1000 / 60 / Aa * 10, 0) + ' mm/s', 'Effet différentiel (sortie)': fmt(q * 1000 / 60 / (Ab - Aa) * 10, 0) + ' mm/s — effort ' + fmt(p * (Ab - Aa), 0) + ' daN', 'Débit de retour à la rentrée': fmt(q * Ab / Aa, 1) + ' L/min' });
-      const Q = g('pc') * g('pn') / 1000, P = Q * g('pp') / 600;
-      $('#rP').innerHTML = kv({ 'Débit Q = Cyl × N / 1000': fmt(Q, 1) + ' L/min', 'Puissance hydraulique Q×p/600': fmt(P, 2) + ' kW', 'Puissance à fournir au moteur': fmt(P / (g('pe') / 100 || 1), 2) + ' kW', 'Couple d\'entraînement': fmt(P * 1000 / (g('pn') * 2 * Math.PI / 60) / (g('pe') / 100 || 1), 1) + ' N·m' });
-      const dq = g('td') / 1000, S = Math.PI * dq * dq / 4, v = g('tq') / 60000 / S, nu = g('tv') * 1e-6, Re = v * dq / nu, lam = Re <= 2300 ? 64 / Re : 0.316 / Math.pow(Re, 0.25), dp = lam * g('tl') / dq * 870 * v * v / 2 / 1e5;
-      $('#rT').innerHTML = kv({ 'Vitesse d\'écoulement': fmt(v, 2) + ' m/s', 'Nombre de Reynolds Re = v×d/ν': fmt(Re, 0) + (Re <= 2300 ? ' — laminaire' : Re < 3000 ? ' — instable' : ' — turbulent'), 'Coefficient λ': fmt(lam, 4) + (Re <= 2300 ? ' (64/Re)' : ' (Blasius 0,316/Re^0,25)'), 'Perte de charge régulière': fmt(dp, 2) + ' bar', 'Repères usuels': 'aspiration 0,5–1,5 m/s · pression 3–6 m/s · retour 2–4 m/s' });
-      $('#rK').innerHTML = kv({ 'Compressibilité ΔV = ΔP×V/10000': fmt(g('kp') * g('kv') / 10000, 2) + ' L', 'Dilatation ΔV = ΔT×V×0,00075': fmt(g('kt') * g('kv') * 0.00075, 2) + ' L', 'Pression d\'une colonne (densité 0,9)': fmt(g('kh') * 0.9 * 9.81 * 1000 / 1e5, 2) + ' bar' });
+      show('#rC', Hydro.cyl(g('cD'), g('cd'), g('cp'), g('cq')), r => ({ 'Surface fond / annulaire': fmt(r.Ab, 2) + ' / ' + fmt(r.Aa, 2) + ' cm²', 'Rapport de section': fmt(r.k, 2), 'Effort poussée F = p×S': fmt(r.Fs, 0) + ' daN', 'Effort traction': fmt(r.Fr, 0) + ' daN', 'Vitesse sortie v = Q/S': fmt(r.vs, 0) + ' mm/s', 'Vitesse rentrée': fmt(r.vr, 0) + ' mm/s', 'Effet différentiel (sortie)': fmt(r.vd, 0) + ' mm/s — effort ' + fmt(r.Fd, 0) + ' daN', 'Débit de retour à la rentrée': fmt(r.qr, 1) + ' L/min' }));
+      show('#rP', Hydro.pump(g('pc'), g('pn'), g('pe'), g('pp')), r => ({ 'Débit Q = Cyl × N / 1000': fmt(r.Q, 1) + ' L/min', 'Puissance hydraulique Q×p/600': fmt(r.P, 2) + ' kW', 'Puissance à fournir au moteur': fmt(r.Pm, 2) + ' kW', 'Couple d\'entraînement': fmt(r.C, 1) + ' N·m' }));
+      show('#rT', Hydro.pipe(g('tq'), g('td'), g('tl'), g('tv')), r => ({ 'Vitesse d\'écoulement': fmt(r.v, 2) + ' m/s', 'Nombre de Reynolds Re = v×d/ν': fmt(r.Re, 0) + (r.Re <= 2300 ? ' — laminaire' : r.Re < 3000 ? ' — instable' : ' — turbulent'), 'Coefficient λ': fmt(r.lam, 4) + (r.Re <= 2300 ? ' (64/Re)' : ' (Blasius 0,316/Re^0,25)'), 'Perte de charge régulière': fmt(r.dp, 2) + ' bar', 'Repères usuels': 'aspiration 0,5–1,5 m/s · pression 3–6 m/s · retour 2–4 m/s' }));
+      show('#rK', Hydro.oil(g('kv'), g('kp'), g('kt'), g('kh')), r => ({ 'Compressibilité ΔV = ΔP×V/10000': fmt(r.dVp, 2) + ' L', 'Dilatation ΔV = ΔT×V×0,00075': fmt(r.dVt, 2) + ' L', 'Pression d\'une colonne (densité 0,9)': fmt(r.ph, 2) + ' bar' }));
     };
     B.oninput = upd; upd();
   },
@@ -396,7 +394,8 @@ function help() {
   <li>Cliquez sur les boutons poussoirs (maintien), commutateurs, leviers et distributeurs manuels pour les actionner.</li>
   <li>Code couleur : fil électrique rouge = +24 V, bleu = 0 V ; conduite bleue épaisse = air sous pression, rouge = huile sous pression, bleu = retour réservoir. La légende des pressions se déplace en la faisant glisser ; un clic sur son titre la réduit, un double-clic la remet à sa place.</li>
   <li>📈 Traceur : ajoutez des vérins, manomètres, débitmètres, bobines… pour suivre leurs courbes dans le temps.</li></ul>
-  <h4>Automate</h4><ul><li>Double-cliquez sur l'automate : éditeur Ladder, GRAFCET, mnémoniques, table des variables avec forçage, liaison matérielle Arduino / Modbus TCP.</li></ul>
+  <h4>Automate</h4><ul><li>Double-cliquez sur l'automate : éditeur Ladder, GRAFCET, mnémoniques, table des variables avec forçage, liaison matérielle Arduino / Modbus TCP.</li>
+  <li>Onglet GRAFCET, <b>Vérification du GRAFCET</b> : indiquez les étapes ou sorties qui ne doivent jamais être actives ensemble (ex. Q0, Q1), puis « Vérifier ». Le vérificateur parcourt toutes les situations possibles et montre le chemin qui mène au défaut, les divergences ambiguës, les blocages et les étapes jamais atteintes. Aide à la conception : ne remplace pas une étude de sécurité de la machine.</li></ul>
   <h4>Dépannage</h4><ul><li>Le formateur introduit des défaillances (fil coupé, contact collé, bobine coupée, tiroir bloqué, vérin grippé…), puis active 🛠 Dépannage et enregistre le projet. L'apprenant mesure (voltmètre, manomètre, traceur) et signale les composants défectueux.</li></ul>
   <h4>Code source</h4><p>Simulix Pro est un logiciel libre (licence GPL-3.0) : <a href="https://github.com/Pepinou66/simulix-pro" target="_blank" rel="noopener">github.com/Pepinou66/simulix-pro</a></p>
   <h4>Ergonomie</h4><p>Clic droit sur un composant, une liaison ou le fond du schéma : modifier, renommer, régler, défaillance, position du repère, ajouter un composant, coller, supprimer. Faites glisser les bords de la bibliothèque et du panneau de propriétés pour les redimensionner (double-clic : taille par défaut).</p>
